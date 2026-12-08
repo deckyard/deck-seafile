@@ -58,7 +58,7 @@ Every error of kind `"seafile"`.
 | `repoToken as bool` | `token` is a library API token |
 | `repoId as string` | the token's library; `""` for unchecked |
 | `fileServer as string` | a further origin transfer links may use, `scheme://host:port`; `""` for none |
-| `tls as http.TlsOptions` | certificate checking |
+| `tls as net.TLSOptions` | certificate checking |
 | `timeoutMs as int` | idle timeout per request; 0 for 30 s, never negative |
 | `retries as int` | retries of a GET answered 429 or 5xx, 0 to `MAX_RETRIES` |
 | `replyLimit as int` | the largest reply body of every request but `get`; 0 for `REPLY_LIMIT`, negative for none |
