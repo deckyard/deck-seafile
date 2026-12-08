@@ -11,6 +11,8 @@ upload, rename, copy and move across libraries, history, revert), user and
 group shares, libraries shared with the account, starred items, share and
 upload links, the trash, library API tokens and search. `call` reaches any other endpoint.
 
+This deck is part of [Deckyard](https://github.com/deckyard), community decks for [Jennifer](https://jennifer-lang.dev/).
+
 Plain file sync can use the interpreter's `webdav` module against
 `/seafdav`; this deck covers what WebDAV cannot.
 
