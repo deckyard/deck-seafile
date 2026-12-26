@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: LGPL-3.0-only
 # SPDX-FileCopyrightText: Copyright (C) 2026 mplx <mplx@jennifer-lang.dev>
-# pragma-jennifer-version: >=0.28.0
+# pragma-jennifer-version: >=0.29.0
 
 /**
  * White-box tests for seafile: jennifer test src/seafile_test.j
@@ -232,8 +232,10 @@ def const COMMIT as string init "85c393e3bac8ef345532b2ccff22ec91ee01316f";
 
 def const OLDER as string init "2a154f1351dea3c0d44c6577976aa59f2eb21b23";
 
-def const FILE_INFO as string init '{"type":"file","repo_id":"63b94cf4-2542-464b-a66c-d89629ffaf1d",' +
-    '"parent_dir":"/docs","obj_name":"a b.txt","obj_id":"dd3a0982f29f04079c4e365cbf5fce4c9af775c2",' +
+def const FILE_INFO as string init '{"type":"file","repo_id":' +
+    '"63b94cf4-2542-464b-a66c-d89629ffaf1d",' +
+    '"parent_dir":"/docs","obj_name":"a b.txt",' +
+    '"obj_id":"dd3a0982f29f04079c4e365cbf5fce4c9af775c2",' +
     '"size":5,"mtime":"2026-11-06T15:22:24+00:00","is_locked":false}';
 
 def const LINK as string init '{"username":"me@example.com","repo_id":"63b94cf4-2542-464b-a66c-' +
@@ -457,7 +459,8 @@ func testLogin() {
     } catch (e) {
         testing.assertEqual(
             messageOf($e),
-            "seafile: POST /api2/auth-token/: HTTP 400: Unable to login with provided credentials.");
+            "seafile: POST /api2/auth-token/: HTTP 400: Unable to login with provided " +
+                "credentials.");
     }
     try {
         login($c, "me@example.com", "pw", "");
@@ -508,6 +511,8 @@ func testCredentialsNeedHttpsOffLoopback() {
     testing.assertTrue(isLoopbackHost("localhost"));
     testing.assertTrue(isLoopbackHost("[::1]"));
     testing.assertFalse(isLoopbackHost("128.0.0.1"));
+    testing.assertFalse(isLoopbackHost("127.999.1.1"));
+    testing.assertFalse(isLoopbackHost("127.01.0.1"));
     testing.assertFalse(isLoopbackHost("localhost.example.com"));
     def headers as map of string to string init baseHeaders(withPlainHttp($c));
     testing.assertEqual($headers["Authorization"], "Bearer t");
@@ -516,9 +521,9 @@ func testCredentialsNeedHttpsOffLoopback() {
 func testServerInfoAndAccount() {
     def f as Fake init fake([
         ok('{"version":"13.0.29","encrypted_library_version":2,"features":["seafile-basic"]}'),
-        ok('{"login_id":"","is_staff":true,"name":"Ada","email":"ada@example.com","contact_email":' +
-            '"a@example.com","institution":"I","department":"D","usage":"22020651,","total":' +
-            '"30000000,"}'),
+        ok('{"login_id":"","is_staff":true,"name":"Ada","email":"ada@example.com",' +
+            '"contact_email":"a@example.com","institution":"I","department":"D",' +
+            '"usage":"22020651,","total":"30000000,"}'),
         ok('{"email":"x@auth.local","usage":0,"total":-2,"is_staff":false}')
     ]);
     def c as Client init authed($f);
@@ -541,7 +546,8 @@ func testServerInfoAndAccount() {
 }
 
 func testCall() {
-    def f as Fake init fake([ok('{"keep_days":-1}'), Reply{status: 204, contentType: "", body: ""}]);
+    def f as Fake init
+        fake([ok('{"keep_days":-1}'), Reply{status: 204, contentType: "", body: ""}]);
     def c as Client init authed($f);
     def route as string init "/api2/repos/" + REPO + "/history-limit/";
     testing.assertEqual(json.asInt(call($c, "get", $route + "?x=1", ""), "/keep_days"), -1);
@@ -617,7 +623,8 @@ func testCreatePlainLibrarySendsNoPassword() {
 }
 
 func testListDir() {
-    def flat as string init '{"user_perm":"rw","dirent_list":[{"type":"dir","id":"fcba","name":"a",' +
+    def flat as string init '{"user_perm":"rw","dirent_list":[' +
+        '{"type":"dir","id":"fcba","name":"a",' +
         '"mtime":1793978556,"permission":"rw","parent_dir":"/docs/","starred":true},' +
         '{"type":"file","id":"dd3a","name":"h.txt","mtime":1793978544,"permission":"r",' +
         '"parent_dir":"/docs/","size":5,"modifier_email":"me@example.com","is_locked":true}]}';
@@ -649,6 +656,80 @@ func testListDir() {
         missed();
     } catch (e) {
         testing.assertContains(messageOf($e), "a listing type is one of file, dir");
+    }
+}
+
+func testListDirRefusesABadName() {
+    for (def bad in ["", ".", "..", "a/b", "../x"]) {
+        def f as Fake init fake([ok('{"dirent_list":[{"type":"file","name":"' + $bad + '"}]}')]);
+        try {
+            listDir(authed($f), REPO, "/docs", "", false);
+            missed();
+        } catch (e) {
+            testing.assertContains(messageOf($e), "not a file name");
+        }
+        finish($f);
+    }
+    def g as Fake init fake([
+        ok('{"dirent_list":[{"type":"file","name":"x","parent_dir":"/docs/../etc"}]}')
+    ]);
+    try {
+        listDir(authed($g), REPO, "/docs", "", true);
+        missed();
+    } catch (e) {
+        testing.assertContains(messageOf($e), "the reply has the path");
+    }
+    finish($g);
+}
+
+func testChangesRefuseAReplyWithoutAName() {
+    def f as Fake init fake([ok('{}'), ok('{}'), ok('{"obj_name":"../b"}')]);
+    def c as Client init authed($f);
+    try {
+        mkdir($c, REPO, "/docs/new", false);
+        missed();
+    } catch (e) {
+        testing.assertContains(messageOf($e), "the reply has the name \"\"");
+    }
+    for (def said in ["\"\"", "\"../b\""]) {
+        try {
+            rename($c, REPO, "/docs/a.txt", "b.txt");
+            missed();
+        } catch (e) {
+            testing.assertContains(messageOf($e), "the reply has the name " + $said);
+        }
+    }
+    finish($f);
+}
+
+func testUrlErrorsHideSecrets() {
+    for (def bad in [
+        "https://me:hunter2@x",
+        "https://me:hunter2@x?a=1",
+        "https://me:hunter2@x:99999x",
+        "https://me:hun/ter2@x y",
+        "me:hunter2@x#y"
+    ]) {
+        try {
+            client($bad);
+            missed();
+        } catch (e) {
+            testing.assertFalse(strings.contains(messageOf($e), "ter2"));
+        }
+    }
+    def c as Client init withFileServer(client("https://a"), "http://files.example.com");
+    for (def link in [
+        "http://files.example.com/seafhttp/files/s3cret/a",
+        "https://a:99999/seafhttp/files/s3cret/a",
+        "https://me@a/seafhttp/files/s3cret/a",
+        "https://a/seafhttp/files/s3cret/a b"
+    ]) {
+        try {
+            transferLink($c, json.decode("\"" + $link + "\""), "GET x");
+            missed();
+        } catch (e) {
+            testing.assertFalse(strings.contains(messageOf($e), "s3cret"));
+        }
     }
 }
 
@@ -921,8 +1002,8 @@ func testTransferLinksOnIpv6() {
     }
 }
 
-# A malformed authority is the deck's own kind on every interpreter: newer
-# `uri.parse` throws kind "uri" for some, older ones split them leniently.
+# A malformed authority is the deck's own kind: `uri.parse` throws kind
+# "uri" for some, the deck's own checks refuse the rest.
 func testMalformedServerUrl() {
     for (def bad in [
         "https://x:8x",
@@ -2238,7 +2319,8 @@ func testCleanTrash() {
 
 func testApiTokens() {
     def tok as string init '{"repo_id":"' + REPO + '","app_name":"backup job","generated_by":' +
-        '"me@example.com","permission":"rw","api_token":"05cd0945e412a0d6e955c2fe29e84efc4825ede1"}';
+        '"me@example.com","permission":"rw",' +
+        '"api_token":"05cd0945e412a0d6e955c2fe29e84efc4825ede1"}';
     def f as Fake init fake([
         ok($tok),
         ok('{"repo_api_tokens":[' + $tok + ']}'),
@@ -2571,6 +2653,9 @@ func testAccessorsTolerateOddValues() {
     testing.assertTrue(flag($d, "/j"));
     testing.assertFalse(flag($d, "/c"));
     testing.assertEqual(field($d, "/b"), "3.9");
+    def big as json.Value init json.decode('{"n":92233720368547758070}');
+    testing.assertEqual(numberAt($big, "/n"), 0);
+    testing.assertEqual(field($big, "/n"), "92233720368547758070");
     testing.assertEqual(len(items($d, "/l")), 2);
     testing.assertEqual(len(items($d, "/a")), 0);
 }
@@ -2694,4 +2779,53 @@ func testDeepReplyIsALimit() {
     } catch (e) {
         testing.assertEqual($e.kind, "limit");
     }
+}
+
+/**
+ * Answer requests with a refusal whose body is not UTF-8.
+ *
+ * @param srv {httpd.Server} the listening server
+ * @param n {int} how many requests
+ */
+func serveBytes(srv as httpd.Server, n as int) {
+    def junk as bytes;
+    for (def b in [255, 254, 60]) {
+        $junk[] = $b;
+    }
+    for (def i in 1..$n + 1) {
+        def req as httpd.Request init httpd.accept($srv);
+        httpd.respond($req, 502, $junk);
+    }
+}
+
+func refusedLogin(c as Client) {
+    login($c, "me", "pw", "");
+}
+
+func refusedGet(c as Client) {
+    account(withToken($c, "t"));
+}
+
+func refusedPost(c as Client) {
+    createLibrary(withToken($c, "t"), "x", "");
+}
+
+# A proxy's error page in another charset keeps the HTTP status.
+func testARefusalNotUtf8KeepsTheStatus() {
+    def srv as httpd.Server init httpd.listen("127.0.0.1:0");
+    def t as task of null init spawn {
+        serveBytes($srv, 3);
+    };
+    def c as Client init client("http://" + httpd.address($srv));
+    for (def call in [refusedLogin, refusedGet, refusedPost]) {
+        try {
+            $call($c);
+            missed();
+        } catch (e) {
+            messageOf($e);
+            testing.assertEqual($e.status, 502);
+        }
+    }
+    task.wait($t);
+    httpd.shutdown($srv);
 }

@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: LGPL-3.0-only
 # SPDX-FileCopyrightText: Copyright (C) 2026 mplx <mplx@jennifer-lang.dev>
-# pragma-jennifer-version: >=0.28.0
+# pragma-jennifer-version: >=0.29.0
 # pragma-jennifer-capability: net
 
 /**
@@ -69,8 +69,7 @@ export def const DOWNLOAD_LIMIT as int init 67108864;
  */
 export def const REPLY_LIMIT as int init 67108864;
 
-# The largest int: the cap passed on for "no limit" (`math.MAX_INT` from
-# Jennifer 0.28.0 on; written out so 0.27.0 runs it too).
+# The largest int (`math.MAX_INT`): the cap passed on for "no limit".
 def const NO_LIMIT as int init 9223372036854775807;
 
 /** The most retries `withRetries` accepts. */
@@ -530,7 +529,8 @@ def const DEFAULT_TIMEOUT_MS as int init 30000;
  *
  * @field kind {string} always `"seafile"` (`ERROR_KIND`)
  * @field message {string} `seafile: <request>: HTTP <status>: <reason>`, or what went wrong
- * @field status {int} the HTTP status the server answered (403, 404, 440 a locked file, 443 over quota, ...); 0 when the failure is not a refused request
+ * @field status {int} the HTTP status the server answered (403, 404, 440 a locked file, 443 over
+ *   quota, ...); 0 when the failure is not a refused request
  */
 export def struct SeafileError {
     kind as string,
@@ -603,6 +603,32 @@ func trimSlashes(path as string) {
 }
 
 /**
+ * A URL as an error message quotes it: without a user and password, and a
+ * transfer link, whose path holds a token, only up to its host.
+ *
+ * @param url {string} the URL
+ * @param what {string} what it is: `"transfer link"` drops the path
+ * @return {string} the text in double quotes
+ */
+func shownUrl(url as string, what as string) {
+    def scheme as string init "";
+    def rest as string init $url;
+    if (strings.contains($url, "://")) {
+        def cut as int init strings.indexOf($url, "://") + 3;
+        $scheme = $url[..$cut];
+        $rest = $url[$cut..];
+    }
+    if (strings.contains($rest, "@")) {
+        def parts as list of string init strings.split($rest, "@");
+        $rest = "...@" + $parts[len($parts) - 1];
+    }
+    if ($what == "transfer link") {
+        $rest = strings.split($rest, "/")[0] + "/...";
+    }
+    return shown($scheme + $rest);
+}
+
+/**
  * The parts of an absolute URL, checked: scheme `http`/`https`
  * (lower-cased), a host of letters, digits, `.`, `-`, `_` or a bracketed
  * IPv6 literal, a port 1-65535, nothing else in the authority, no user, no
@@ -614,25 +640,25 @@ func trimSlashes(path as string) {
  */
 func urlParts(url as string, what as string) {
     if (regex.matches("[\\s\\x00-\\x1f\\x7f]", $url)) {
-        fail("a " + $what + " holds no spaces or control characters, got " + shown($url));
+        fail("a " + $what + " holds no spaces or control characters, got " + shownUrl($url, $what));
     }
     if (not strings.contains($url, "://")) {
-        fail("a " + $what + " is http:// or https://, got " + shown($url));
+        fail("a " + $what + " is http:// or https://, got " + shownUrl($url, $what));
     }
     def u as uri.Uri;
     try {
         $u = uri.parse($url);
     } catch (e) {
-        # `uri` refuses a malformed port or IP literal (jennifer 0.27.0)
+        # `uri` refuses a malformed port or IP literal
         if ($e.kind != "uri") {
             throw $e;
         }
-        fail("a " + $what + " is malformed, got " + shown($url));
+        fail("a " + $what + " is malformed, got " + shownUrl($url, $what));
     }
     $u.scheme = strings.lower($u.scheme);
     $u.host = strings.lower($u.host);
     if ($u.scheme != "http" and $u.scheme != "https") {
-        fail("a " + $what + " is http:// or https://, got " + shown($url));
+        fail("a " + $what + " is http:// or https://, got " + shownUrl($url, $what));
     }
     def rest as string init $url[strings.indexOf($url, "://") + 3..len($url)];
     def cut as int init len($rest);
@@ -643,15 +669,15 @@ func urlParts(url as string, what as string) {
     }
     $rest = $rest[..$cut];
     if (strings.contains($rest, "@")) {
-        fail("a " + $what + " holds no user or password, got " + shown($url));
+        fail("a " + $what + " holds no user or password, got " + shownUrl($url, $what));
     }
     if (not regex.matches('^([a-z0-9._-]+|\[[0-9a-f:.]+\])$', $u.host)) {
-        fail("a " + $what + " names a host, got " + shown($url));
+        fail("a " + $what + " names a host, got " + shownUrl($url, $what));
     }
     if ($u.port != "" or strings.endsWith($rest, ":")) {
         if (not regex.matches('^[0-9]{1,5}$', $u.port) or convert.toInt($u.port) == 0 or
             convert.toInt($u.port) > 65535) {
-            fail("a " + $what + " port is 1 to 65535, got " + shown($url));
+            fail("a " + $what + " port is 1 to 65535, got " + shownUrl($url, $what));
         }
     }
     # Nothing between the host and the port or the path: `https://[::1]x`.
@@ -660,7 +686,7 @@ func urlParts(url as string, what as string) {
         $authority = $authority + ":" + $u.port;
     }
     if (strings.lower($rest) != $authority) {
-        fail("a " + $what + " names a host, got " + shown($url));
+        fail("a " + $what + " names a host, got " + shownUrl($url, $what));
     }
     return $u;
 }
@@ -697,13 +723,13 @@ func normalUrl(address as string) {
         fail("the base URL is empty");
     }
     if (regex.matches("[\\s\\x00-\\x1f\\x7f]", $url)) {
-        fail("a base URL holds no spaces or control characters, got " + shown($url));
+        fail("a base URL holds no spaces or control characters, got " + shownUrl($url, "base URL"));
     }
     if (not strings.contains($url, "://")) {
         $url = "https://" + $url;
     }
     if (strings.contains($url, "?") or strings.contains($url, "#")) {
-        fail("a base URL has no query or fragment, got " + shown($url));
+        fail("a base URL has no query or fragment, got " + shownUrl($url, "base URL"));
     }
     def u as uri.Uri init urlParts($url, "base URL");
     def port as string init "";
@@ -731,7 +757,7 @@ func normalUrl(address as string) {
  * @example
  *   def c as seafile.Client init seafile.client("https://cloud.example.com");
  */
-export func client(baseUrl as string) {
+export func client(baseUrl as string) as Client {
     def c as Client;
     $c.url = normalUrl($baseUrl);
     return $c;
@@ -763,7 +789,7 @@ func checkToken(token as string) {
  * @throws {Error} kind `"seafile"` when the token is empty or holds spaces
  *   or control characters
  */
-export func withToken(c as Client, token as string) {
+export func withToken(c as Client, token as string) as Client {
     $c.token = checkToken($token);
     $c.repoToken = false;
     $c.repoId = "";
@@ -788,7 +814,7 @@ export func withToken(c as Client, token as string) {
  * @return {Client} the changed copy
  * @throws {Error} kind `"seafile"` on a bad token or library id
  */
-export func withRepoToken(c as Client, repoId as string, token as string) {
+export func withRepoToken(c as Client, repoId as string, token as string) as Client {
     if ($repoId != "") {
         checkRepoId($repoId);
     }
@@ -805,7 +831,7 @@ export func withRepoToken(c as Client, repoId as string, token as string) {
  * @param c {Client} the client
  * @return {Client} the changed copy
  */
-export func withLegacyAuth(c as Client) {
+export func withLegacyAuth(c as Client) as Client {
     $c.legacyAuth = true;
     return $c;
 }
@@ -822,7 +848,7 @@ export func withLegacyAuth(c as Client) {
  * @return {Client} the changed copy
  * @throws {Error} kind `"seafile"` on a URL `client` would refuse
  */
-export func withFileServer(c as Client, url as string) {
+export func withFileServer(c as Client, url as string) as Client {
     $c.fileServer = originOf(urlParts(normalUrl($url), "file server URL"));
     return $c;
 }
@@ -835,7 +861,7 @@ export func withFileServer(c as Client, url as string) {
  * @param pem {bytes} the certificate
  * @return {Client} the changed copy
  */
-export func withCaCert(c as Client, pem as bytes) {
+export func withCaCert(c as Client, pem as bytes) as Client {
     $c.tls.caCert = $pem;
     $c.tls.skipVerify = false;
     return $c;
@@ -848,7 +874,7 @@ export func withCaCert(c as Client, pem as bytes) {
  * @param c {Client} the client
  * @return {Client} the changed copy
  */
-export func withInsecure(c as Client) {
+export func withInsecure(c as Client) as Client {
     $c.tls.skipVerify = true;
     return $c;
 }
@@ -861,7 +887,7 @@ export func withInsecure(c as Client) {
  * @param c {Client} the client
  * @return {Client} the changed copy
  */
-export func withPlainHttp(c as Client) {
+export func withPlainHttp(c as Client) as Client {
     $c.plainHttp = true;
     return $c;
 }
@@ -874,7 +900,7 @@ export func withPlainHttp(c as Client) {
  * @return {Client} the changed copy
  * @throws {Error} kind `"seafile"` when `ms` is negative
  */
-export func withTimeout(c as Client, ms as int) {
+export func withTimeout(c as Client, ms as int) as Client {
     if ($ms < 0) {
         fail("a timeout is 0 or more ms, got " + convert.toString($ms));
     }
@@ -891,7 +917,7 @@ export func withTimeout(c as Client, ms as int) {
  * @param maxBytes {int} the cap; 0 for `REPLY_LIMIT`, negative for none
  * @return {Client} the changed copy
  */
-export func withReplyLimit(c as Client, maxBytes as int) {
+export func withReplyLimit(c as Client, maxBytes as int) as Client {
     $c.replyLimit = $maxBytes;
     return $c;
 }
@@ -908,7 +934,7 @@ export func withReplyLimit(c as Client, maxBytes as int) {
  * @throws {Error} kind `"seafile"` when `n` is negative or over
  *   `MAX_RETRIES`
  */
-export func withRetries(c as Client, n as int) {
+export func withRetries(c as Client, n as int) as Client {
     if ($n < 0 or $n > MAX_RETRIES) {
         fail("retries are 0 to " + convert.toString(MAX_RETRIES) + ", got " + convert.toString($n));
     }
@@ -1115,6 +1141,22 @@ func joined(dir as string, name as string) {
 }
 
 /**
+ * A path below a folder made from a name the server sent. An empty name
+ * would give the folder itself, `..` or a `/` a path elsewhere.
+ *
+ * @param dir {string} the folder, with or without a trailing `/`
+ * @param name {string} the name the server sent
+ * @param what {string} the request, for the error message
+ * @return {string} the joined path
+ */
+func namedIn(dir as string, name as string, what as string) {
+    if ($name == "" or $name == "." or $name == ".." or strings.contains($name, "/")) {
+        fail($what + ": the reply has the name " + shown($name) + ", not a file name");
+    }
+    return joined($dir, $name);
+}
+
+/**
  * Whether a host is loopback: `localhost`, `[::1]` or an address in
  * 127.0.0.0/8.
  *
@@ -1123,7 +1165,7 @@ func joined(dir as string, name as string) {
  */
 func isLoopbackHost(host as string) {
     return $host == "localhost" or $host == "[::1]" or
-        regex.matches('^127\.[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}$', $host);
+        regex.matches('^127(\.(25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])){3}$', $host);
 }
 
 /**
@@ -1138,7 +1180,7 @@ func guardPlain(c as Client, url as string, what as string) {
     def u as uri.Uri init urlParts($url, "URL");
     if ($u.scheme == "http" and not $c.plainHttp and not isLoopbackHost($u.host)) {
         fail($what + " go over http:// only to a loopback host; use https:// or " +
-            "withPlainHttp, got " + shown($url));
+            "withPlainHttp, got " + shown(originOf($u)));
     }
 }
 
@@ -1220,9 +1262,14 @@ func sendRaw(
         $o.maxRetries = $c.retries;
         $o.backoffMs = 500;
     }
-    def r as http.Response;
+    def r as http.BytesResponse;
     try {
-        $r = http.send($method, $c.url + $route, $headers, $body, $o);
+        $r = http.sendBytes(
+            $method,
+            $c.url + $route,
+            $headers,
+            encoding.encode("utf-8", $body),
+            $o);
     } catch (e) {
         if ($e.kind == "net") {
             throw netOn($e, $c.url + $route, $route);
@@ -1240,7 +1287,7 @@ func sendRaw(
         }
         fail($method + " " + $route + ": " + $e.message);
     }
-    return $r;
+    return textResponse($r, $method + " " + $route);
 }
 
 /**
@@ -1462,7 +1509,7 @@ func ensureRoute(path as string) {
  * @example
  *   def h as json.Value init seafile.call($c, "GET", "/api2/repos/" + $id + "/history-limit/", "");
  */
-export func call(c as Client, method as string, path as string, body as string) {
+export func call(c as Client, method as string, path as string, body as string) as json.Value {
     def verb as string init strings.upper($method);
     if (not lists.contains(["GET", "POST", "PUT", "PATCH", "DELETE"], $verb)) {
         fail("unsupported method " + shown($method));
@@ -1575,7 +1622,7 @@ func repoRoute(root as string, repoId as string, rest as string) {
  * @throws {Error} kind `"seafile"` on empty or malformed input, wrong
  *   credentials (HTTP 400), or as `call`
  */
-export func login(c as Client, username as string, password as string, otp as string) {
+export func login(c as Client, username as string, password as string, otp as string) as string {
     checkText($username, "user name");
     checkText($password, "password");
     if ($otp != "" and not regex.matches('^[0-9]{4,10}$', $otp)) {
@@ -1595,9 +1642,14 @@ export func login(c as Client, username as string, password as string, otp as st
     $o.timeoutMs = $c.timeoutMs;
     $o.maxBytes = replyCap($c);
     def body as string init json.encode(objectOf({"username": $username, "password": $password}));
-    def r as http.Response;
+    def reply as http.BytesResponse;
     try {
-        $r = http.send("POST", $c.url + $route, $headers, $body, $o);
+        $reply = http.sendBytes(
+            "POST",
+            $c.url + $route,
+            $headers,
+            encoding.encode("utf-8", $body),
+            $o);
     } catch (e) {
         if ($e.kind == "net") {
             throw netOn($e, $c.url + $route, $route);
@@ -1612,6 +1664,7 @@ export func login(c as Client, username as string, password as string, otp as st
         }
         fail("POST " + $route + ": " + $e.message);
     }
+    def r as http.Response init textResponse($reply, "POST " + $route);
     if (not isOk($r.status)) {
         failHttp("POST " + $route, $r.status, $r.statusText, $r.body, "");
     }
@@ -1630,7 +1683,7 @@ export func login(c as Client, username as string, password as string, otp as st
  * @return {ServerInfo} the info
  * @throws {Error} kind `"seafile"` as `call`
  */
-export func serverInfo(c as Client) {
+export func serverInfo(c as Client) as ServerInfo {
     def d as json.Value init api($c, "GET", API2 + "/server-info/", "");
     def info as ServerInfo;
     $info.version = field($d, "/version");
@@ -1650,7 +1703,7 @@ export func serverInfo(c as Client) {
  * @throws {Error} kind `"seafile"` without valid credentials (HTTP 401), or
  *   as `call`
  */
-export func account(c as Client) {
+export func account(c as Client) as Account {
     accountOnly($c, "account");
     def d as json.Value init api($c, "GET", API2 + "/account/info/", "");
     return Account{
@@ -1708,7 +1761,7 @@ func libraryFrom(d as json.Value, p as string) {
  * @return {list of Library} the libraries
  * @throws {Error} kind `"seafile"` on a bad type, or as `call`
  */
-export func libraries(c as Client, type as string) {
+export func libraries(c as Client, type as string) as list of Library {
     accountOnly($c, "libraries");
     def route as string init API2 + "/repos/";
     if ($type != "") {
@@ -1731,7 +1784,7 @@ export func libraries(c as Client, type as string) {
  * @throws {Error} kind `"seafile"` on a bad id, when it does not exist
  *   (HTTP 404), or as `call`
  */
-export func library(c as Client, id as string) {
+export func library(c as Client, id as string) as Library {
     accountOnly($c, "library");
     return libraryFrom(api($c, "GET", repoRoute(API2, $id, "/"), ""), "");
 }
@@ -1743,7 +1796,7 @@ export func library(c as Client, id as string) {
  * @return {Library} the id and name; the other fields are zero
  * @throws {Error} kind `"seafile"` with an account token, or as `call`
  */
-export func tokenLibrary(c as Client) {
+export func tokenLibrary(c as Client) as Library {
     if (not $c.repoToken) {
         fail("tokenLibrary needs a library API token");
     }
@@ -1760,7 +1813,7 @@ export func tokenLibrary(c as Client) {
  * @return {Library} the new library
  * @throws {Error} kind `"seafile"` on a bad name, or as `call`
  */
-export func createLibrary(c as Client, name as string, password as string) {
+export func createLibrary(c as Client, name as string, password as string) as Library {
     accountOnly($c, "createLibrary");
     def fields as map of string to string init {"name": checkText($name, "library name")};
     if ($password != "") {
@@ -1778,7 +1831,7 @@ export func createLibrary(c as Client, name as string, password as string) {
  * @param name {string} the new name
  * @throws {Error} kind `"seafile"` on a bad id or name, or as `call`
  */
-export func renameLibrary(c as Client, id as string, name as string) {
+export func renameLibrary(c as Client, id as string, name as string) as null {
     accountOnly($c, "renameLibrary");
     def form as string init "repo_name=" + uri.encodeForm(checkText($name, "library name"));
     apiForm($c, "POST", repoRoute(API2, $id, "/?op=rename"), $form);
@@ -1792,7 +1845,7 @@ export func renameLibrary(c as Client, id as string, name as string) {
  * @param id {string} the library
  * @throws {Error} kind `"seafile"` on a bad id, or as `call`
  */
-export func removeLibrary(c as Client, id as string) {
+export func removeLibrary(c as Client, id as string) as null {
     accountOnly($c, "removeLibrary");
     api($c, "DELETE", repoRoute(API2, $id, "/"), "");
 }
@@ -1808,7 +1861,7 @@ export func removeLibrary(c as Client, id as string) {
  * @throws {Error} kind `"seafile"` on a wrong password (HTTP 400), or as
  *   `call`
  */
-export func decrypt(c as Client, id as string, password as string) {
+export func decrypt(c as Client, id as string, password as string) as null {
     accountOnly($c, "decrypt");
     def form as string init "password=" + uri.encodeForm(checkText($password, "password"));
     apiForm($c, "POST", repoRoute(API2, $id, "/"), $form);
@@ -1926,15 +1979,16 @@ func typeLetter(type as string) {
  * @param type {string} `file` or `dir` for only those, "" for both
  * @param recursive {bool} every depth below the folder, in one request
  * @return {list of Entry} the entries, with their full paths
- * @throws {Error} kind `"seafile"` when it does not exist (HTTP 404), or as
- *   `call`; a reply over the client's reply limit is refused
+ * @throws {Error} kind `"seafile"` when it does not exist (HTTP 404), on an
+ *   entry whose name is empty, `.`, `..` or holds `/`, or as `call`; kind
+ *   `"limit"` for a reply over the client's reply limit
  */
 export func listDir(
     c as Client,
     repoId as string,
     path as string,
     type as string,
-    recursive as bool) {
+    recursive as bool) as list of Entry {
     def route as string init itemRoute($c, $repoId, "dir", $path);
     def letter as string init typeLetter($type);
     if ($letter != "") {
@@ -1950,7 +2004,12 @@ export func listDir(
     def d as json.Value init api($c, "GET", $route, "");
     def out as list of Entry init [];
     for (def p in items($d, "/dirent_list")) {
-        $out[] = listedEntry(json.get($d, $p), $path);
+        def e as Entry init listedEntry(json.get($d, $p), $path);
+        namedIn($path, $e.name, "GET " + $route);
+        if (regex.matches('(^|/)\.{1,2}/', $e.path)) {
+            fail("GET " + $route + ": the reply has the path " + shown($e.path));
+        }
+        $out[] = $e;
     }
     return $out;
 }
@@ -1964,7 +2023,7 @@ export func listDir(
  * @return {Entry} the folder; `id`, `size` and `modifier` are not reported
  * @throws {Error} kind `"seafile"` when it does not exist, or as `call`
  */
-export func dirDetail(c as Client, repoId as string, path as string) {
+export func dirDetail(c as Client, repoId as string, path as string) as Entry {
     accountOnly($c, "dirDetail");
     def route as string init repoRoute(
         V21,
@@ -1987,7 +2046,7 @@ export func dirDetail(c as Client, repoId as string, path as string) {
  * @throws {Error} kind `"seafile"` when it does not exist or is a folder
  *   (HTTP 404), or as `call`
  */
-export func fileDetail(c as Client, repoId as string, path as string) {
+export func fileDetail(c as Client, repoId as string, path as string) as Entry {
     def d as json.Value init api(
         $c,
         "GET",
@@ -2060,7 +2119,7 @@ func isDir(c as Client, repoId as string, path as string) {
  * @throws {Error} kind `"seafile"` on any other refusal (a missing library
  *   included), or as `call`
  */
-export func exists(c as Client, repoId as string, path as string) {
+export func exists(c as Client, repoId as string, path as string) as bool {
     if (checkPath($path) == "/") {
         return isDir($c, $repoId, $path);
     }
@@ -2085,7 +2144,7 @@ export func exists(c as Client, repoId as string, path as string) {
  * @throws {Error} kind `"seafile"` on the root, when the parent is missing
  *   (without `parents`), when part of the path is a file, or as `call`
  */
-export func mkdir(c as Client, repoId as string, path as string, parents as bool) {
+export func mkdir(c as Client, repoId as string, path as string, parents as bool) as string {
     checkItem($path, "made");
     if ($parents and not $c.repoToken) {
         def form as string init "operation=mkdir&create_parents=true";
@@ -2095,12 +2154,9 @@ export func mkdir(c as Client, repoId as string, path as string, parents as bool
     if ($parents) {
         return mkdirParents($c, $repoId, $path);
     }
-    def d as json.Value init api(
-        $c,
-        "POST",
-        itemRoute($c, $repoId, "dir", $path),
-        json.encode(objectOf({"operation": "mkdir"})));
-    return joined(parentOf($path), field($d, "/obj_name"));
+    def route as string init itemRoute($c, $repoId, "dir", $path);
+    def d as json.Value init api($c, "POST", $route, json.encode(objectOf({"operation": "mkdir"})));
+    return namedIn(parentOf($path), field($d, "/obj_name"), "POST " + $route);
 }
 
 /**
@@ -2194,11 +2250,11 @@ func withQuery(link as string, query as string) {
  *   negative for no limit
  * @return {bytes} the content
  * @throws {Error} kind `"seafile"` on a bad path, when it does not exist, on
- *   a link on a foreign origin, on a refusal, or for a file over `maxBytes`;
- *   a `net.NetError` (kind "net") when the server cannot be reached;
+ *   a link on a foreign origin, or on a refusal; kind `"limit"` for a file
+ *   over `maxBytes`; a `net.NetError` (kind "net") when the server cannot be reached;
  *   kind "timeout" or "closed" when a reply does not come or is cut short
  */
-export func get(c as Client, repoId as string, path as string, maxBytes as int) {
+export func get(c as Client, repoId as string, path as string, maxBytes as int) as bytes {
     checkItem($path, "downloaded");
     def route as string init "";
     if ($c.repoToken) {
@@ -2320,14 +2376,14 @@ func postRaw(
     def headers as map of string to string init $extra;
     $headers["Accept"] = "application/json";
     $headers["Content-Type"] = $built.contentType;
-    def r as http.Response;
+    def r as http.BytesResponse;
     try {
-        $r = textResponse(http.sendBytes(
+        $r = http.sendBytes(
             "POST",
             $link,
             $headers,
             $built.body,
-            httpOptions(idleMs($c), replyCap($c), $c.tls)));
+            httpOptions(idleMs($c), replyCap($c), $c.tls));
     } catch (e) {
         if ($e.kind == "net") {
             throw netOn($e, $link, transferName($link));
@@ -2345,7 +2401,7 @@ func postRaw(
         }
         fail("POST " + transferName($link) + ": " + $e.message);
     }
-    return $r;
+    return textResponse($r, "POST " + transferName($link));
 }
 
 /**
@@ -2384,7 +2440,7 @@ func uploaded(r as http.Response, link as string, dir as string) {
     }
     def e as Entry;
     $e.name = json.asString($d, "/0/name");
-    $e.path = joined($dir, $e.name);
+    $e.path = namedIn($dir, $e.name, "POST " + transferName($link));
     $e.type = "file";
     $e.id = field($d, "/0/id");
     $e.size = numberAt($d, "/0/size");
@@ -2446,7 +2502,12 @@ func uploadParts(dir as string, name as string, data as bytes, replace as bool) 
  *   refusal; a `net.NetError` (kind "net") when the server cannot be reached;
  *   kind "timeout" or "closed" when a reply does not come or is cut short
  */
-export func put(c as Client, repoId as string, path as string, data as bytes, replace as bool) {
+export func put(
+    c as Client,
+    repoId as string,
+    path as string,
+    data as bytes,
+    replace as bool) as Entry {
     checkItem($path, "a file");
     checkUploadName($path);
     if (strings.contains(nameOf($path), "\"")) {
@@ -2574,16 +2635,13 @@ func tryDrop(c as Client, repoId as string, link as string, path as string, held
 func dropTemp(c as Client, link as string, path as string, held as int) {
     def name as string init nameOf($path);
     def at as string init convert.toString($held);
+    def filler as bytes init encoding.encode("utf-8", "x");
     postRaw(
         $c,
         withQuery($link, "head=" + NO_COMMIT),
         [
             multipart.field("target_file", $path),
-            multipart.file(
-                "file",
-                $name,
-                "application/octet-stream",
-                encoding.encode("utf-8", "x"))
+            multipart.file("file", $name, "application/octet-stream", $filler)
         ],
         {
             "Content-Range": "bytes " + $at + "-" + $at + "/" + convert.toString($held + 1),
@@ -2607,7 +2665,7 @@ func dropTemp(c as Client, link as string, path as string, held as int) {
  *   text, not JSON)
  * @throws {Error} kind `"seafile"` when the file is missing, or as `put`
  */
-export func update(c as Client, repoId as string, path as string, data as bytes) {
+export func update(c as Client, repoId as string, path as string, data as bytes) as string {
     accountOnly($c, "update");
     checkItem($path, "a file");
     def dir as string init parentOf($path);
@@ -2709,7 +2767,7 @@ export func putResumable(
     data as bytes,
     chunkSize as int,
     replace as bool,
-    resume as bool) {
+    resume as bool) as Entry {
     checkItem($path, "a file");
     checkUploadName($path);
     if ($chunkSize < 0) {
@@ -2830,7 +2888,7 @@ func chunked(
  * @throws {Error} kind `"seafile"` on the root, a bad name, when it does not
  *   exist, or as `call`
  */
-export func rename(c as Client, repoId as string, path as string, name as string) {
+export func rename(c as Client, repoId as string, path as string, name as string) as string {
     checkItem($path, "renamed");
     def body as string init json.encode(objectOf({
         "operation": "rename",
@@ -2845,7 +2903,8 @@ export func rename(c as Client, repoId as string, path as string, name as string
     if (not isOk($r.status)) {
         failHttp("POST " + $route, $r.status, $r.statusText, $r.body, "");
     }
-    return joined(parentOf($path), field(decoded($r.body, "POST " + $route), "/obj_name"));
+    def said as string init "POST " + $route;
+    return namedIn(parentOf($path), field(decoded($r.body, $said), "/obj_name"), $said);
 }
 
 /**
@@ -2925,7 +2984,7 @@ export func copyItems(
     dir as string,
     names as list of string,
     toRepoId as string,
-    toDir as string) {
+    toDir as string) as null {
     syncBatch($c, "copy", $repoId, $dir, $names, $toRepoId, $toDir);
 }
 
@@ -2948,7 +3007,7 @@ export func moveItems(
     dir as string,
     names as list of string,
     toRepoId as string,
-    toDir as string) {
+    toDir as string) as null {
     syncBatch($c, "move", $repoId, $dir, $names, $toRepoId, $toDir);
 }
 
@@ -2967,7 +3026,7 @@ export func copy(
     repoId as string,
     path as string,
     toRepoId as string,
-    toDir as string) {
+    toDir as string) as null {
     checkItem($path, "copied");
     syncBatch($c, "copy", $repoId, parentOf($path), [nameOf($path)], $toRepoId, $toDir);
 }
@@ -2987,7 +3046,7 @@ export func move(
     repoId as string,
     path as string,
     toRepoId as string,
-    toDir as string) {
+    toDir as string) as null {
     checkItem($path, "moved");
     syncBatch($c, "move", $repoId, parentOf($path), [nameOf($path)], $toRepoId, $toDir);
 }
@@ -3045,7 +3104,7 @@ export func copyAsync(
     dir as string,
     names as list of string,
     toRepoId as string,
-    toDir as string) {
+    toDir as string) as string {
     return asyncBatch($c, "copy", $repoId, $dir, $names, $toRepoId, $toDir);
 }
 
@@ -3067,7 +3126,7 @@ export func moveAsync(
     dir as string,
     names as list of string,
     toRepoId as string,
-    toDir as string) {
+    toDir as string) as string {
     return asyncBatch($c, "move", $repoId, $dir, $names, $toRepoId, $toDir);
 }
 
@@ -3092,7 +3151,7 @@ func checkTask(id as string) {
  * @return {Progress} the state
  * @throws {Error} kind `"seafile"` on a bad or unknown id, or as `call`
  */
-export func taskProgress(c as Client, taskId as string) {
+export func taskProgress(c as Client, taskId as string) as Progress {
     accountOnly($c, "taskProgress");
     def route as string init V21 + "/query-copy-move-progress/?" +
         param("task_id", checkTask($taskId));
@@ -3113,7 +3172,7 @@ export func taskProgress(c as Client, taskId as string) {
  * @param taskId {string} from `copyAsync` or `moveAsync`
  * @throws {Error} kind `"seafile"` on a bad id, or as `call`
  */
-export func cancelTask(c as Client, taskId as string) {
+export func cancelTask(c as Client, taskId as string) as null {
     accountOnly($c, "cancelTask");
     def form as string init "task_id=" + uri.encodeForm(checkTask($taskId));
     apiForm($c, "DELETE", V21 + "/copy-move-task/", $form);
@@ -3130,7 +3189,11 @@ export func cancelTask(c as Client, taskId as string) {
  * @param names {list of string} the items' names
  * @throws {Error} kind `"seafile"` on bad input, or as `call`
  */
-export func removeItems(c as Client, repoId as string, dir as string, names as list of string) {
+export func removeItems(
+    c as Client,
+    repoId as string,
+    dir as string,
+    names as list of string) as null {
     def id as string init repoFor($c, $repoId);
     def doc as json.Value init json.decode('{}');
     def route as string init VIA + "/batch-delete-item/";
@@ -3152,7 +3215,7 @@ export func removeItems(c as Client, repoId as string, dir as string, names as l
  * @param path {string} the file or folder; not `/`
  * @throws {Error} kind `"seafile"` on the root, or as `call`
  */
-export func remove(c as Client, repoId as string, path as string) {
+export func remove(c as Client, repoId as string, path as string) as null {
     checkItem($path, "removed");
     removeItems($c, $repoId, parentOf($path), [nameOf($path)]);
 }
@@ -3180,7 +3243,7 @@ func setLock(c as Client, repoId as string, path as string, operation as string)
  * @throws {Error} kind `"seafile"` when it is missing or locked by someone
  *   else, or as `call`
  */
-export func lockFile(c as Client, repoId as string, path as string) {
+export func lockFile(c as Client, repoId as string, path as string) as null {
     setLock($c, $repoId, $path, "lock");
 }
 
@@ -3193,7 +3256,7 @@ export func lockFile(c as Client, repoId as string, path as string) {
  * @throws {Error} kind `"seafile"` when it is missing or locked by someone
  *   else, or as `call`
  */
-export func unlockFile(c as Client, repoId as string, path as string) {
+export func unlockFile(c as Client, repoId as string, path as string) as null {
     setLock($c, $repoId, $path, "unlock");
 }
 
@@ -3208,10 +3271,10 @@ export func unlockFile(c as Client, repoId as string, path as string) {
  * @param repoId {string} the library
  * @param path {string} the file
  * @return {list of Revision} the versions
- * @throws {Error} kind `"seafile"` when it is missing, past `MAX_PAGES`
- *   pages, or as `call`
+ * @throws {Error} kind `"seafile"` when it is missing, or as `call`; kind
+ *   `"limit"` past `MAX_PAGES` pages
  */
-export func fileHistory(c as Client, repoId as string, path as string) {
+export func fileHistory(c as Client, repoId as string, path as string) as list of Revision {
     return historyPages($c, $repoId, $path, MAX_PAGES);
 }
 
@@ -3291,7 +3354,7 @@ func historyPages(c as Client, repoId as string, path as string, limit as int) {
  * @param commitId {string} from `fileHistory` or a `TrashItem`
  * @throws {Error} kind `"seafile"` on a bad commit id, or as `call`
  */
-export func revertFile(c as Client, repoId as string, path as string, commitId as string) {
+export func revertFile(c as Client, repoId as string, path as string, commitId as string) as null {
     def body as string init json.encode(objectOf({
         "operation": "revert",
         "commit_id": checkCommit($commitId)
@@ -3308,7 +3371,7 @@ export func revertFile(c as Client, repoId as string, path as string, commitId a
  * @param commitId {string} a commit of the library, e.g. a `TrashItem`'s
  * @throws {Error} kind `"seafile"` on a bad commit id, or as `call`
  */
-export func revertDir(c as Client, repoId as string, path as string, commitId as string) {
+export func revertDir(c as Client, repoId as string, path as string, commitId as string) as null {
     def body as string init json.encode(objectOf({
         "operation": "revert",
         "commit_id": checkCommit($commitId)
@@ -3384,7 +3447,7 @@ func shareFrom(d as json.Value, p as string, repoId as string, path as string) {
  * @return {list of Share} the shares
  * @throws {Error} kind `"seafile"` on bad input, or as `call`
  */
-export func shares(c as Client, repoId as string, path as string, kind as string) {
+export func shares(c as Client, repoId as string, path as string, kind as string) as list of Share {
     accountOnly($c, "shares");
     def route as string init repoRoute(
         API2,
@@ -3416,7 +3479,7 @@ export func share(
     path as string,
     kind as string,
     who as string,
-    permission as string) {
+    permission as string) as null {
     accountOnly($c, "share");
     def route as string init repoRoute(
         API2,
@@ -3452,7 +3515,7 @@ export func changeShare(
     path as string,
     kind as string,
     who as string,
-    permission as string) {
+    permission as string) as null {
     accountOnly($c, "changeShare");
     def route as string init repoRoute(
         API2,
@@ -3471,7 +3534,12 @@ export func changeShare(
  * @param who {string} the user id or the group id
  * @throws {Error} kind `"seafile"` on bad input, or as `call`
  */
-export func unshare(c as Client, repoId as string, path as string, kind as string, who as string) {
+export func unshare(
+    c as Client,
+    repoId as string,
+    path as string,
+    kind as string,
+    who as string) as null {
     accountOnly($c, "unshare");
     def route as string init repoRoute(
         API2,
@@ -3487,7 +3555,7 @@ export func unshare(c as Client, repoId as string, path as string, kind as strin
  * @return {list of Share} the shares; `kind` is `user` or `group`
  * @throws {Error} kind `"seafile"` as `call`
  */
-export func sharedFolders(c as Client) {
+export func sharedFolders(c as Client) as list of Share {
     accountOnly($c, "sharedFolders");
     def d as json.Value init api($c, "GET", V21 + "/shared-folders/", "");
     def out as list of Share init [];
@@ -3526,7 +3594,7 @@ export func sharedFolders(c as Client) {
  *   `userName`, `groupId`, `groupName` and `isAdmin` are zero
  * @throws {Error} kind `"seafile"` as `call`
  */
-export func sharedWithMe(c as Client) {
+export func sharedWithMe(c as Client) as list of Share {
     accountOnly($c, "sharedWithMe");
     def d as json.Value init api($c, "GET", API2 + "/beshared-repos/", "");
     def out as list of Share init [];
@@ -3570,7 +3638,7 @@ export func sharedWithMe(c as Client) {
  * @return {list of Starred} the items
  * @throws {Error} kind `"seafile"` as `call`
  */
-export func starred(c as Client) {
+export func starred(c as Client) as list of Starred {
     accountOnly($c, "starred");
     def d as json.Value init api($c, "GET", V21 + "/starred-items/", "");
     def out as list of Starred init [];
@@ -3596,7 +3664,7 @@ export func starred(c as Client) {
  * @param path {string} the item
  * @throws {Error} kind `"seafile"` on bad input, or as `call`
  */
-export func star(c as Client, repoId as string, path as string) {
+export func star(c as Client, repoId as string, path as string) as null {
     accountOnly($c, "star");
     def body as json.Value init objectOf({
         "repo_id": checkRepoId($repoId),
@@ -3613,7 +3681,7 @@ export func star(c as Client, repoId as string, path as string) {
  * @param path {string} the item
  * @throws {Error} kind `"seafile"` on bad input, or as `call`
  */
-export func unstar(c as Client, repoId as string, path as string) {
+export func unstar(c as Client, repoId as string, path as string) as null {
     accountOnly($c, "unstar");
     def route as string init V21 + "/starred-items/?" + param("repo_id", checkRepoId($repoId)) +
         "&" +
@@ -3701,7 +3769,7 @@ export func createShareLink(
     c as Client,
     repoId as string,
     path as string,
-    opts as ShareLinkOptions) {
+    opts as ShareLinkOptions) as ShareLink {
     def id as string init repoFor($c, $repoId);
     def doc as json.Value init json.decode('{}');
     def route as string init VIA + "/share-links/";
@@ -3729,7 +3797,7 @@ export func createShareLink(
  * @return {list of ShareLink} the links
  * @throws {Error} kind `"seafile"` as `call`
  */
-export func shareLinks(c as Client) {
+export func shareLinks(c as Client) as list of ShareLink {
     accountOnly($c, "shareLinks");
     return shareLinksFrom(api($c, "GET", V21 + "/share-links/", ""));
 }
@@ -3743,7 +3811,7 @@ export func shareLinks(c as Client) {
  * @return {list of ShareLink} the links
  * @throws {Error} kind `"seafile"` on bad input, or as `call`
  */
-export func shareLinksOf(c as Client, repoId as string, path as string) {
+export func shareLinksOf(c as Client, repoId as string, path as string) as list of ShareLink {
     accountOnly($c, "shareLinksOf");
     def route as string init V21 + "/share-links/?" + param("repo_id", checkRepoId($repoId));
     if ($path != "") {
@@ -3759,7 +3827,7 @@ export func shareLinksOf(c as Client, repoId as string, path as string) {
  * @param token {string} the link's token
  * @throws {Error} kind `"seafile"` on a bad token, or as `call`
  */
-export func deleteShareLink(c as Client, token as string) {
+export func deleteShareLink(c as Client, token as string) as null {
     accountOnly($c, "deleteShareLink");
     api($c, "DELETE", V21 + "/share-links/" + checkLinkToken($token) + "/", "");
 }
@@ -3801,7 +3869,7 @@ export func createUploadLink(
     repoId as string,
     path as string,
     password as string,
-    expireDays as int) {
+    expireDays as int) as UploadLink {
     accountOnly($c, "createUploadLink");
     def id as string init checkRepoId($repoId);
     def doc as json.Value init objectOf({"repo_id": $id, "path": checkPath($path)});
@@ -3816,7 +3884,7 @@ export func createUploadLink(
  * @return {list of UploadLink} the links
  * @throws {Error} kind `"seafile"` as `call`
  */
-export func uploadLinks(c as Client) {
+export func uploadLinks(c as Client) as list of UploadLink {
     accountOnly($c, "uploadLinks");
     def d as json.Value init api($c, "GET", V21 + "/upload-links/", "");
     def out as list of UploadLink init [];
@@ -3833,7 +3901,7 @@ export func uploadLinks(c as Client) {
  * @param token {string} the link's token
  * @throws {Error} kind `"seafile"` on a bad token, or as `call`
  */
-export func deleteUploadLink(c as Client, token as string) {
+export func deleteUploadLink(c as Client, token as string) as null {
     accountOnly($c, "deleteUploadLink");
     api($c, "DELETE", V21 + "/upload-links/" + checkLinkToken($token) + "/", "");
 }
@@ -3850,7 +3918,7 @@ export func deleteUploadLink(c as Client, token as string) {
  * @return {TrashPage} the page
  * @throws {Error} kind `"seafile"` on bad input, or as `call`
  */
-export func trash(c as Client, repoId as string, path as string, scanStat as string) {
+export func trash(c as Client, repoId as string, path as string, scanStat as string) as TrashPage {
     accountOnly($c, "trash");
     def route as string init repoRoute(V21, $repoId, "/trash/?" + param("path", checkPath($path)));
     if ($scanStat != "") {
@@ -3887,9 +3955,10 @@ export func trash(c as Client, repoId as string, path as string, scanStat as str
  * @param repoId {string} the library
  * @param path {string} the folder, `/` for the whole library
  * @return {list of TrashItem} the items
- * @throws {Error} kind `"seafile"` as `call`, or past `MAX_PAGES` pages
+ * @throws {Error} kind `"seafile"` as `call`; kind `"limit"` past `MAX_PAGES`
+ *   pages
  */
-export func trashAll(c as Client, repoId as string, path as string) {
+export func trashAll(c as Client, repoId as string, path as string) as list of TrashItem {
     return trashPages($c, $repoId, $path, MAX_PAGES);
 }
 
@@ -3939,7 +4008,7 @@ func trashPages(c as Client, repoId as string, path as string, limit as int) {
  * @throws {Error} kind `"seafile"` on an empty list or bad input, when the
  *   server reports an item as failed, or as `call`
  */
-export func restore(c as Client, repoId as string, items as list of TrashItem) {
+export func restore(c as Client, repoId as string, items as list of TrashItem) as null {
     accountOnly($c, "restore");
     if (len($items) == 0) {
         fail("restore needs items");
@@ -3984,7 +4053,7 @@ export func restore(c as Client, repoId as string, items as list of TrashItem) {
  * @throws {Error} kind `"seafile"` on a negative count, without permission
  *   (HTTP 403), or as `call`
  */
-export func cleanTrash(c as Client, repoId as string, keepDays as int) {
+export func cleanTrash(c as Client, repoId as string, keepDays as int) as null {
     accountOnly($c, "cleanTrash");
     if ($keepDays < 0) {
         fail("keepDays is 0 or more, got " + convert.toString($keepDays));
@@ -4039,7 +4108,11 @@ func apiTokenFrom(d as json.Value, p as string) {
  * @return {ApiToken} the new token
  * @throws {Error} kind `"seafile"` on bad input, a taken name, or as `call`
  */
-export func createApiToken(c as Client, repoId as string, appName as string, permission as string) {
+export func createApiToken(
+    c as Client,
+    repoId as string,
+    appName as string,
+    permission as string) as ApiToken {
     accountOnly($c, "createApiToken");
     appSegment($appName);
     def body as json.Value init objectOf({
@@ -4058,7 +4131,7 @@ export func createApiToken(c as Client, repoId as string, appName as string, per
  * @return {list of ApiToken} the tokens
  * @throws {Error} kind `"seafile"` on a bad id, or as `call`
  */
-export func apiTokens(c as Client, repoId as string) {
+export func apiTokens(c as Client, repoId as string) as list of ApiToken {
     accountOnly($c, "apiTokens");
     def d as json.Value init api($c, "GET", repoRoute(V21, $repoId, "/repo-api-tokens/"), "");
     def out as list of ApiToken init [];
@@ -4082,7 +4155,7 @@ export func setApiTokenPermission(
     c as Client,
     repoId as string,
     appName as string,
-    permission as string) {
+    permission as string) as ApiToken {
     accountOnly($c, "setApiTokenPermission");
     def route as string init repoRoute(
         V21,
@@ -4102,7 +4175,7 @@ export func setApiTokenPermission(
  * @param appName {string} the token's app name
  * @throws {Error} kind `"seafile"` on bad input, or as `call`
  */
-export func deleteApiToken(c as Client, repoId as string, appName as string) {
+export func deleteApiToken(c as Client, repoId as string, appName as string) as null {
     accountOnly($c, "deleteApiToken");
     def route as string init repoRoute(
         V21,
@@ -4123,7 +4196,7 @@ export func deleteApiToken(c as Client, repoId as string, appName as string) {
  * @throws {Error} kind `"seafile"` on bad input, on Community Edition, or as
  *   `call`
  */
-export func search(c as Client, query as string, opts as SearchOptions) {
+export func search(c as Client, query as string, opts as SearchOptions) as list of SearchHit {
     accountOnly($c, "search");
     if ($opts.page < 0 or $opts.perPage < 0) {
         fail("a search page and page size are not negative");
@@ -4172,7 +4245,7 @@ export func search(c as Client, query as string, opts as SearchOptions) {
  *   `modifier` are not reported
  * @throws {Error} kind `"seafile"` on bad input, or as `call`
  */
-export func searchNames(c as Client, repoId as string, query as string) {
+export func searchNames(c as Client, repoId as string, query as string) as list of Entry {
     accountOnly($c, "searchNames");
     def route as string init V21 + "/search-file/?" + param("repo_id", checkRepoId($repoId)) + "&" +
         param("q", checkText($query, "search query"));
@@ -4201,7 +4274,7 @@ export func searchNames(c as Client, repoId as string, query as string) {
 }
 
 # The accessors below call `json.typeOf` with a pointer, which returns
-# `missing` for a pointer that does not resolve (0.26.0; 0.25.0 threw).
+# `missing` for a pointer that does not resolve.
 
 /**
  * Read a node as text, whatever its type.
@@ -4215,7 +4288,16 @@ func field(v as json.Value, ptr as string) {
     if ($kind == "string") {
         return json.asString($v, $ptr);
     } elseif ($kind == "int") {
-        return convert.toString(json.asInt($v, $ptr));
+        # An integer outside int64 is kept exactly, and `asInt` refuses
+        # it; its JSON text is every digit.
+        try {
+            return convert.toString(json.asInt($v, $ptr));
+        } catch (e) {
+            if ($e.kind != "json") {
+                throw $e;
+            }
+            return json.encode(json.get($v, $ptr));
+        }
     } elseif ($kind == "float") {
         return convert.toString(json.asFloat($v, $ptr));
     } elseif ($kind == "bool") {
@@ -4238,7 +4320,15 @@ func field(v as json.Value, ptr as string) {
 func numberAt(v as json.Value, ptr as string) {
     def kind as string init json.typeOf($v, $ptr);
     if ($kind == "int") {
-        return json.asInt($v, $ptr);
+        # Outside int64: an exact big int that `asInt` refuses.
+        try {
+            return json.asInt($v, $ptr);
+        } catch (e) {
+            if ($e.kind != "json") {
+                throw $e;
+            }
+            return 0;
+        }
     } elseif ($kind == "float") {
         try {
             return math.trunc(json.asFloat($v, $ptr));
@@ -4355,22 +4445,22 @@ func httpOptions(timeoutMs as int, maxBytes as int, tls as net.TLSOptions) {
     return $o;
 }
 
-# textResponse is a byte response with its body decoded as UTF-8; a body that is
-# not valid UTF-8 throws kind "http".
-func textResponse(r as http.BytesResponse) {
-    def body as string;
+# textResponse is a byte response with its body as text. A body that is not
+# UTF-8 is refused in a 2xx answer and reads as "" in any other, which keeps
+# its status.
+func textResponse(r as http.BytesResponse, what as string) {
+    def text as string init "";
     try {
-        $body = encoding.decode("utf-8", $r.body);
+        $text = encoding.decode("utf-8", $r.body);
     } catch (e) {
-        throw Error{
-            kind: "http",
-            message: "http: response body is not valid UTF-8 (use the byte verbs)"
-        };
+        if (isOk($r.status)) {
+            fail($what + ": the reply is not UTF-8");
+        }
     }
     return http.Response{
         status: $r.status,
         statusText: $r.statusText,
         headers: $r.headers,
-        body: $body
+        body: $text
     };
 }
