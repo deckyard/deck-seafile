@@ -1,6 +1,3 @@
-<!-- SPDX-License-Identifier: LGPL-3.0-only -->
-<!-- SPDX-FileCopyrightText: Copyright (C) 2026 mplx <mplx@jennifer-lang.dev> -->
-
 # Design
 
 ## Scope
@@ -114,8 +111,8 @@ Generic kinds:
   transfer link.
 - URLs are checked strictly (scheme, host characters, port range, nothing
   between the host and the port or path, no user info, no spaces or control
-  characters); a URL `uri.parse` refuses (newer interpreters throw kind
-  `"uri"` for a bad port or IP literal) is kind `"seafile"` too. Paths refuse empty, `.` and `..`
+  characters); a URL `uri.parse` refuses (kind `"uri"` for a bad port or IP
+  literal) is kind `"seafile"` too. Paths refuse empty, `.` and `..`
   segments; library ids must be UUIDs; app names refuse `.` and `..` so a
   proxy that folds dots cannot redirect a route.
 - Error messages name a `/seafhttp/` link without its token.
@@ -151,7 +148,7 @@ permission).
 
 - A decomposed (NFD) file name never resumes and never drops: the
   fileserver keys the temporary file by the NFC form while the offset query
-  looks up the raw name, and Jennifer has no NFC normalization.
+  looks up the raw name. The deck sends the name as given.
 - `sharedWithMe` cannot report the sharer's name, group or admin flag:
   Seafile 13 does not serialize them.
 - A drop of a temporary file aborts another client's chunked upload of the
@@ -166,9 +163,9 @@ permission).
 
 - The bundled `http`, `multipart` and `uri` modules; `http`'s body-only
   `maxBytes` cap.
-- `json.typeOf` returning `missing` for an unresolved pointer (0.26.0).
-- Floor `>=0.28.0` (the calls 0.29.0 removes are replaced by their 0.28.0 forms): the UTF-8 codecs of `encoding.encode` / `decode` and
-  `strings.replicate` arrived in 0.27.0.
+- `json.typeOf` returning `missing` for an unresolved pointer.
+- Floor `>=0.29.0`, for the declared return types of the exported
+  functions; 0.28.0 added `http.sendBytes`.
 - Thrown error structs and lint's L104 for `SeafileError`; caps as kind
   `"limit"`.
 - `net.NetError` and the `"net"` kind (`jennifer`'s M28.65, transport

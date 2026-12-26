@@ -1,6 +1,3 @@
-<!-- SPDX-License-Identifier: LGPL-3.0-only -->
-<!-- SPDX-FileCopyrightText: Copyright (C) 2026 mplx <mplx@jennifer-lang.dev> -->
-
 # @deckyard/seafile
 
 A client for the Web API of a self-hosted [Seafile™](https://www.seafile.com/)
@@ -47,42 +44,21 @@ Seafile auto-renames instead of refusing: `mkdir` without `parents`,
 one (`a (1).txt`). `mkdir` and `rename` return the path the item got, `put`
 an `Entry` with it.
 
-## Errors
+## Guides
 
-Every failure is a `seafile.SeafileError` (kind `"seafile"`), except a reached
-cap: a body over its limit or a paged walk past its page limit is
-`Error{kind: "limit"}`, as is a reply nested past the JSON decoder's cap; a
-reply that does not come within the timeout is kind `"timeout"`, a connection
-closed mid-reply kind `"closed"`, a cancelled task kind `"cancelled"`; and a
-server that cannot be reached (refused, reset,
-unreachable, no DNS answer, a failed TLS handshake, closed before any reply)
-throws the `net.NetError` (kind `"net"`) of the transport, unchanged, with its
-`reason`, `op`, `sent` and `replied` fields. A request that was not `sent`
-never reached the server. The `status` field holds the HTTP status of a refusal
-(0 otherwise). A refusal names the request, the HTTP status and the server's
-reason (`error_msg`, `detail`, `error` or
-`non_field_errors`):
-
-```text
-seafile: GET /api/v2.1/repos/63b9.../file/?p=%2Fmissing: HTTP 404: File /missing not found.
-seafile: POST /api2/auth-token/: HTTP 400: Unable to login with provided credentials.
-seafile: a path has no empty, . or .. segments, got "/a/../b"
-```
-
-Bad input (a relative path, a `..` segment, a library id that is not a UUID,
-credentials over `http://` to a host that is not loopback without
-`withPlainHttp`) is refused before anything is sent; a transfer link on a foreign origin is refused before the
-transfer. An error message names a `/seafhttp/` link without its token.
-
-## Limits
-
-Bodies are held in memory: `get` reads the whole file (capped by
-`maxBytes`), `put` and `putResumable` send it from a `bytes` value. The
-interpreter's `http` module does not stream yet.
+| Page | What it covers |
+|---|---|
+| [Getting started](connecting.md) | the address, account and library tokens, transfer links, any endpoint |
+| [Libraries](libraries.md) | creating, renaming and removing libraries, encrypted libraries |
+| [Files and folders](files.md) | listing, folders, download, upload, copy and move, locks |
+| [Sharing](sharing.md) | users and groups, starred items, share and upload links |
+| [Trash and history](history.md) | the trash and file history |
+| [Search](search.md) | by name in one library, and full text |
+| [Errors](errors.md) | `SeafileError`, the caps, and bodies held in memory |
 
 ## Requirements
 
-Jennifer 0.28.0 or newer, the default `jennifer` binary (not
+Jennifer 0.29.0 or newer, the default `jennifer` binary (not
 `jennifer-tiny`), and the `net` capability. Tested against Seafile 13.0
 Community Edition; `lockFile`, `unlockFile` and `search` need the
 Professional edition.
