@@ -660,7 +660,7 @@ func testListDir() {
 }
 
 func testListDirRefusesABadName() {
-    for (def bad in ["", ".", "..", "a/b", "../x"]) {
+    for (def bad in ["", ".", "..", "a/b", "../x", 'b\r\nX: y']) {
         def f as Fake init fake([ok('{"dirent_list":[{"type":"file","name":"' + $bad + '"}]}')]);
         try {
             listDir(authed($f), REPO, "/docs", "", false);
@@ -2828,4 +2828,137 @@ func testARefusalNotUtf8KeepsTheStatus() {
     }
     task.wait($t);
     httpd.shutdown($srv);
+}
+
+/**
+ * A listing item with every field the server sends.
+ *
+ * @param parent {string} its `parent_dir`, as JSON writes it
+ * @param full {bool} false leaves out the fields the short way reads
+ * @return {Reply} the listing of that one item
+ */
+func listingIn(parent as string, full as bool) {
+    def rest as string init '}]}';
+    if ($full) {
+        $rest = ',"id":"0","mtime":1,"permission":"rw","size":3,"modifier_email":"a@b.c"}]}';
+    }
+    return ok('{"dirent_list":[{"type":"file","name":"a.txt","parent_dir":"' + $parent + '"' +
+        $rest);
+}
+
+/**
+ * The path `listDir` of `/docs` gives the item of `listingIn`.
+ *
+ * @param parent {string} the item's `parent_dir`
+ * @param full {bool} as for `listingIn`
+ * @param deep {bool} a recursive listing
+ * @return {string} the path, "" when the reply is refused for it
+ */
+func listedPath(parent as string, full as bool, deep as bool) {
+    def f as Fake init fake([listingIn($parent, $full)]);
+    def got as string init "";
+    try {
+        $got = listDir(authed($f), REPO, "/docs", "", $deep)[0].path;
+    } catch (e) {
+        testing.assertContains(messageOf($e), "the reply has the path");
+    }
+    finish($f);
+    return $got;
+}
+
+# An entry's folder comes from the server: it must be the one listed, or one
+# below it in a recursive listing.
+func testListDirRefusesAnotherFolder() {
+    def folders as map of string to string init {
+        "/docs": "both",
+        "/docs/": "both",
+        "/docs/sub": "deep",
+        "/": "none",
+        "/elsewhere/secret": "none",
+        "/docs2": "none",
+        "docs": "none",
+        "relative": "none",
+        "/docs/../etc": "none",
+        "/docs//sub": "none",
+        '/docs/a\nb': "none"
+    };
+    for (def parent in $folders) {
+        for (def deep in [false, true]) {
+            def want as string init "";
+            if ($folders[$parent] == "both" or ($deep and $folders[$parent] == "deep")) {
+                $want = joined($parent, "a.txt");
+            }
+            for (def full in [false, true]) {
+                testing.assertEqual(listedPath($parent, $full, $deep), $want);
+            }
+        }
+    }
+    def f as Fake init fake([listingIn("/", true), listingIn("/any", true)]);
+    testing.assertEqual(listDir(authed($f), REPO, "/", "", false)[0].path, "/a.txt");
+    testing.assertEqual(listDir(authed($f), REPO, "/", "", true)[0].path, "/any/a.txt");
+    finish($f);
+}
+
+# The token in a link's route is the whole secret of a public link.
+func testMessagesHideLinkTokens() {
+    def f as Fake init fake([refused(404, "token not found"), refused(404, "token not found")]);
+    def c as Client init authed($f);
+    for (def upload in [false, true]) {
+        def kind as string init "share";
+        try {
+            if ($upload) {
+                $kind = "upload";
+                deleteUploadLink($c, "abcdef0123456789");
+            } else {
+                deleteShareLink($c, "abcdef0123456789");
+            }
+            missed();
+        } catch (e) {
+            testing.assertEqual(
+                messageOf($e),
+                "seafile: DELETE /api/v2.1/" + $kind +
+                    "-links/<token>/: HTTP 404: token not found");
+        }
+    }
+    def seen as list of Seen init finish($f);
+    testing.assertEqual($seen[0].path, "/api/v2.1/share-links/abcdef0123456789/");
+    testing.assertEqual(
+        shownRoute("/api/v2.1/share-links/?path=%2Fa"),
+        "/api/v2.1/share-links/?path=%2Fa");
+    testing.assertEqual(len(shownRoute("/x?scan_stat=" + strings.replicate("s", 5000))), ROUTE + 3);
+}
+
+/**
+ * How long `restore` takes to build and send one commit's form, the best of
+ * three.
+ *
+ * @param n {int} the items
+ * @return {float} milliseconds per item
+ */
+func restoreCost(n as int) {
+    def items as list of TrashItem init [];
+    def one as TrashItem;
+    $one.commitId = COMMIT;
+    $one.path = "/some/folder/path/" + strings.replicate("x", 200);
+    for (def i in 0..$n) {
+        $items[] = $one;
+    }
+    def best as int init 0;
+    for (def round in 0..3) {
+        def f as Fake init fake([ok('{"failed":[]}')]);
+        def c as Client init authed($f);
+        def started as time.Time init time.now();
+        restore($c, REPO, $items);
+        def took as int init time.milliseconds(time.sub(time.now(), $started));
+        finish($f);
+        if ($round == 0 or $took < $best) {
+            $best = $took;
+        }
+    }
+    return convert.toFloat($best) / convert.toFloat($n);
+}
+
+# Ten times the items take ten times as long, not a hundred.
+func testRestoreIsLinear() {
+    testing.assertTrue(restoreCost(8000) < restoreCost(800) * 3.0);
 }

@@ -520,6 +520,10 @@ def const SHOWN as int init 60;
 # How much of the server's reason for a refusal an error message repeats.
 def const REASON as int init 200;
 
+# How much of a request's route an error message repeats: it can hold a long
+# path or a cursor the server chose.
+def const ROUTE as int init 300;
+
 # The idle timeout a `timeoutMs` of 0 stands for, as `http.send` has it.
 def const DEFAULT_TIMEOUT_MS as int init 30000;
 
@@ -586,6 +590,30 @@ func plain(text as string, most as int) {
  */
 func shown(text as string) {
     return "\"" + plain($text, SHOWN) + "\"";
+}
+
+/**
+ * A route as an error message names it: a share or upload link without its
+ * token, which is the whole secret of a public link, cut to `ROUTE`.
+ *
+ * @param route {string} the path under the base URL, query included
+ * @return {string} the route
+ */
+func shownRoute(route as string) {
+    return plain(
+        regex.replace('^(/api/v2\.1/(share|upload)-links/)[^/?]+', $route, '${1}<token>'),
+        ROUTE);
+}
+
+/**
+ * A request as an error message names it.
+ *
+ * @param method {string} the HTTP method, upper case
+ * @param route {string} the path under the base URL, query included
+ * @return {string} the method and the route, as `shownRoute` has it
+ */
+func requestName(method as string, route as string) {
+    return $method + " " + shownRoute($route);
 }
 
 /**
@@ -1142,7 +1170,8 @@ func joined(dir as string, name as string) {
 
 /**
  * A path below a folder made from a name the server sent. An empty name
- * would give the folder itself, `..` or a `/` a path elsewhere.
+ * would give the folder itself, `..` or a `/` a path elsewhere, a control
+ * character a line break in a log or header.
  *
  * @param dir {string} the folder, with or without a trailing `/`
  * @param name {string} the name the server sent
@@ -1150,7 +1179,8 @@ func joined(dir as string, name as string) {
  * @return {string} the joined path
  */
 func namedIn(dir as string, name as string, what as string) {
-    if ($name == "" or $name == "." or $name == ".." or strings.contains($name, "/")) {
+    if ($name == "" or $name == "." or $name == ".." or strings.contains($name, "/") or
+        regex.matches("[\\x00-\\x1f\\x7f]", $name)) {
         fail($what + ": the reply has the name " + shown($name) + ", not a file name");
     }
     return joined($dir, $name);
@@ -1272,7 +1302,7 @@ func sendRaw(
             $o);
     } catch (e) {
         if ($e.kind == "net") {
-            throw netOn($e, $c.url + $route, $route);
+            throw netOn($e, $c.url + $route, shownRoute($route));
         }
         # a deadline, a closed connection or a cancellation goes on as it is
         if (isGeneric($e.kind) and $e.kind != "limit") {
@@ -1282,12 +1312,12 @@ func sendRaw(
         if ($e.kind == "limit") {
             throw Error{
                 kind: "limit",
-                message: "seafile: " + $method + " " + $route + ": " + $e.message
+                message: "seafile: " + requestName($method, $route) + ": " + $e.message
             };
         }
-        fail($method + " " + $route + ": " + $e.message);
+        fail(requestName($method, $route) + ": " + $e.message);
     }
-    return textResponse($r, $method + " " + $route);
+    return textResponse($r, requestName($method, $route));
 }
 
 /**
@@ -1403,7 +1433,7 @@ func exchange(
     contentType as string) {
     def r as http.Response init sendRaw($c, $method, $route, $body, $contentType);
     if (not isOk($r.status)) {
-        failHttp($method + " " + $route, $r.status, $r.statusText, $r.body, "");
+        failHttp(requestName($method, $route), $r.status, $r.statusText, $r.body, "");
     }
     return $r;
 }
@@ -1446,7 +1476,7 @@ func api(c as Client, method as string, route as string, body as string) {
         $kind = "application/json";
     }
     def r as http.Response init exchange($c, $method, $route, $body, $kind);
-    return decoded($r.body, $method + " " + $route);
+    return decoded($r.body, requestName($method, $route));
 }
 
 /**
@@ -1465,7 +1495,7 @@ func apiForm(c as Client, method as string, route as string, form as string) {
         $route,
         $form,
         "application/x-www-form-urlencoded");
-    return decoded($r.body, $method + " " + $route);
+    return decoded($r.body, requestName($method, $route));
 }
 
 /**
@@ -1652,7 +1682,7 @@ export func login(c as Client, username as string, password as string, otp as st
             $o);
     } catch (e) {
         if ($e.kind == "net") {
-            throw netOn($e, $c.url + $route, $route);
+            throw netOn($e, $c.url + $route, shownRoute($route));
         }
         # a deadline, a closed connection or a cancellation goes on as it is
         if (isGeneric($e.kind) and $e.kind != "limit") {
@@ -1660,17 +1690,20 @@ export func login(c as Client, username as string, password as string, otp as st
         }
         # a body over its limit stays a reached cap
         if ($e.kind == "limit") {
-            throw Error{kind: "limit", message: "seafile: POST " + $route + ": " + $e.message};
+            throw Error{
+                kind: "limit",
+                message: "seafile: " + requestName("POST", $route) + ": " + $e.message
+            };
         }
-        fail("POST " + $route + ": " + $e.message);
+        fail(requestName("POST", $route) + ": " + $e.message);
     }
-    def r as http.Response init textResponse($reply, "POST " + $route);
+    def r as http.Response init textResponse($reply, requestName("POST", $route));
     if (not isOk($r.status)) {
-        failHttp("POST " + $route, $r.status, $r.statusText, $r.body, "");
+        failHttp(requestName("POST", $route), $r.status, $r.statusText, $r.body, "");
     }
-    def token as string init field(decoded($r.body, "POST " + $route), "/token");
+    def token as string init field(decoded($r.body, requestName("POST", $route)), "/token");
     if ($token == "") {
-        fail("POST " + $route + ": the reply holds no token");
+        fail(requestName("POST", $route) + ": the reply holds no token");
     }
     return $token;
 }
@@ -1958,6 +1991,24 @@ func listedEntry(d as json.Value, dir as string) {
 }
 
 /**
+ * Whether a listed entry lies where it was asked for: the server names the
+ * folder of each (`parent_dir`), and a caller deletes or saves by its path.
+ *
+ * @param e {Entry} the entry, its name checked
+ * @param dir {string} the folder listed
+ * @param deep {bool} whether an entry may be further below the folder
+ * @return {bool} true for an entry of the folder
+ */
+func isWithin(e as Entry, dir as string, deep as bool) {
+    def base as string init trimSlashes($dir);
+    if ($e.path == $base + "/" + $e.name) {
+        return true;
+    }
+    return $deep and strings.startsWith($e.path, $base + "/") and
+        not regex.matches('[\x00-\x1f\x7f]|//|(^|/)\.{1,2}/', $e.path);
+}
+
+/**
  * The type filter of a listing.
  *
  * @param type {string} "", `file` or `dir`
@@ -1980,8 +2031,10 @@ func typeLetter(type as string) {
  * @param recursive {bool} every depth below the folder, in one request
  * @return {list of Entry} the entries, with their full paths
  * @throws {Error} kind `"seafile"` when it does not exist (HTTP 404), on an
- *   entry whose name is empty, `.`, `..` or holds `/`, or as `call`; kind
- *   `"limit"` for a reply over the client's reply limit
+ *   entry whose name is empty, `.`, `..` or holds `/` or a control
+ *   character, on one that is not in the folder (or below it, when
+ *   `recursive`), or as `call`; kind `"limit"` for a reply over the client's
+ *   reply limit
  */
 export func listDir(
     c as Client,
@@ -2003,11 +2056,12 @@ export func listDir(
     }
     def d as json.Value init api($c, "GET", $route, "");
     def out as list of Entry init [];
+    def what as string init requestName("GET", $route);
     for (def p in items($d, "/dirent_list")) {
         def e as Entry init listedEntry(json.get($d, $p), $path);
-        namedIn($path, $e.name, "GET " + $route);
-        if (regex.matches('(^|/)\.{1,2}/', $e.path)) {
-            fail("GET " + $route + ": the reply has the path " + shown($e.path));
+        namedIn($path, $e.name, $what);
+        if (not isWithin($e, $path, $recursive)) {
+            fail($what + ": the reply has the path " + shown($e.path));
         }
         $out[] = $e;
     }
@@ -2086,7 +2140,7 @@ func probe(c as Client, route as string) {
         return false;
     }
     if (not isOk($r.status)) {
-        failHttp("GET " + $route, $r.status, $r.statusText, $r.body, "");
+        failHttp(requestName("GET", $route), $r.status, $r.statusText, $r.body, "");
     }
     return true;
 }
@@ -2156,7 +2210,7 @@ export func mkdir(c as Client, repoId as string, path as string, parents as bool
     }
     def route as string init itemRoute($c, $repoId, "dir", $path);
     def d as json.Value init api($c, "POST", $route, json.encode(objectOf({"operation": "mkdir"})));
-    return namedIn(parentOf($path), field($d, "/obj_name"), "POST " + $route);
+    return namedIn(parentOf($path), field($d, "/obj_name"), requestName("POST", $route));
 }
 
 /**
@@ -2221,7 +2275,7 @@ func transferLink(c as Client, d as json.Value, what as string) {
  * @return {string} the checked link
  */
 func linkFrom(c as Client, route as string) {
-    return transferLink($c, api($c, "GET", $route, ""), "GET " + $route);
+    return transferLink($c, api($c, "GET", $route, ""), requestName("GET", $route));
 }
 
 /**
@@ -2713,7 +2767,7 @@ func uploadedBytes(c as Client, repoId as string, dir as string, name as string)
             param("parent_dir", $dir) + "&" + param("file_name", $name));
     def held as int init numberAt(api($c, "GET", $route, ""), "/uploadedBytes");
     if ($held < 0 or $held > MAX_OFFSET) {
-        fail("GET " + $route + ": uploadedBytes " + convert.toString($held) +
+        fail(requestName("GET", $route) + ": uploadedBytes " + convert.toString($held) +
             " is out of range");
     }
     return $held;
@@ -2901,9 +2955,9 @@ export func rename(c as Client, repoId as string, path as string, name as string
         $r = sendRaw($c, "POST", $route, $body, "application/json");
     }
     if (not isOk($r.status)) {
-        failHttp("POST " + $route, $r.status, $r.statusText, $r.body, "");
+        failHttp(requestName("POST", $route), $r.status, $r.statusText, $r.body, "");
     }
-    def said as string init "POST " + $route;
+    def said as string init requestName("POST", $route);
     return namedIn(parentOf($path), field(decoded($r.body, $said), "/obj_name"), $said);
 }
 
@@ -3080,7 +3134,7 @@ func asyncBatch(
         batchBody($c, $repoId, $dir, $names, $toRepoId, $toDir));
     def id as string init field($d, "/task_id");
     if ($id == "") {
-        fail("POST " + $route + ": the reply holds no task id");
+        fail(requestName("POST", $route) + ": the reply holds no task id");
     }
     return $id;
 }
@@ -3491,10 +3545,10 @@ export func share(
         checkSharePermission($permission);
     def d as json.Value init apiForm($c, "PUT", $route, $form);
     if (json.typeOf($d, "/failed/0") != "missing") {
-        fail("PUT " + $route + ": " + plain(field($d, "/failed/0/error_msg"), REASON));
+        fail(requestName("PUT", $route) + ": " + plain(field($d, "/failed/0/error_msg"), REASON));
     }
     if (json.typeOf($d, "/success/0") == "missing") {
-        fail("PUT " + $route + ": the server shared with no one");
+        fail(requestName("PUT", $route) + ": the server shared with no one");
     }
 }
 
@@ -4014,26 +4068,25 @@ export func restore(c as Client, repoId as string, items as list of TrashItem) a
         fail("restore needs items");
     }
     def route as string init repoRoute(V21, $repoId, "/trash/revert-dirents/");
-    def forms as map of string to string init {};
+    def forms as map of string to list of string init {};
     def order as list of string init [];
     for (def item in $items) {
         def commit as string init checkCommit($item.commitId);
         def part as string init "path=" + uri.encodeForm(checkItem($item.path, "restored"));
-        if (maps.has($forms, $commit)) {
-            $forms[$commit] = $forms[$commit] + "&" + $part;
-        } else {
-            $forms[$commit] = $part;
+        if (not maps.has($forms, $commit)) {
+            $forms[$commit] = [];
             $order[] = $commit;
         }
+        $forms[$commit][] = $part;
     }
     for (def commit in $order) {
         def d as json.Value init apiForm(
             $c,
             "POST",
             $route,
-            $forms[$commit] + "&commit_id=" + $commit);
+            strings.join($forms[$commit], "&") + "&commit_id=" + $commit);
         if (json.typeOf($d, "/failed/0") != "missing") {
-            fail("POST " + $route + ": " +
+            fail(requestName("POST", $route) + ": " +
                 plain(
                 field($d, "/failed/0/path") + ": " +
                     field($d, "/failed/0/error_msg"),

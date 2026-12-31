@@ -115,7 +115,12 @@ Generic kinds:
   literal) is kind `"seafile"` too. Paths refuse empty, `.` and `..`
   segments; library ids must be UUIDs; app names refuse `.` and `..` so a
   proxy that folds dots cannot redirect a route.
-- Error messages name a `/seafhttp/` link without its token.
+- Error messages name a `/seafhttp/` link, and the route that deletes a share
+  or upload link, without its token; a route is cut to 300 characters of
+  printable ASCII.
+- A listed entry must lie in the folder asked for, or below it in a recursive
+  listing, whatever `parent_dir` the server sends, and its name holds no
+  control character: callers delete and save by `Entry.path`.
 - Replies are capped at `REPLY_LIMIT` (64 MiB, `withReplyLimit`),
   downloads at `DOWNLOAD_LIMIT`, paged walks at `MAX_PAGES`; GET retries
   are bounded by `MAX_RETRIES`, writes are never retried.

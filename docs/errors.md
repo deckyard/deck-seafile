@@ -23,12 +23,13 @@ seafile: a path has no empty, . or .. segments, got "/a/../b"
 Bad input (a relative path, a `..` segment, a library id that is not a UUID,
 credentials over `http://` to a host that is not loopback without
 `withPlainHttp`) is refused before anything is sent; a transfer link on a foreign origin is refused before the
-transfer. An error message names a `/seafhttp/` link without its token, and
+transfer. An error message names a `/seafhttp/`, share or upload link without its token, and
 a URL without its user and password.
 
-A reply that names an entry with an empty name, `.`, `..` or a `/` is refused
+A reply that names an entry with an empty name, `.`, `..`, a `/` or a control character is refused
 (`listDir`, `mkdir`, `rename`, the uploads): such a name would lead to another
-path.
+path. So is a listed entry that is not in the folder asked for, or below it in
+a recursive listing.
 
 ## Limits
 
